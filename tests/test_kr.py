@@ -116,3 +116,23 @@ def test_punctuation_after_address_and_plate():
     from finpii import scan
     for text, kind in (("주소: 세종대로 110, 3층", "ADDRESS"), ("주소: 세종대로 110.", "ADDRESS"), ("차량 12가 3456, 흰색", "VEHICLE")):
         assert kind in [e.type for e in scan(text).entities], text
+
+
+@pytest.mark.parametrize("text, holding", [
+    ("고객 박서연 주식 삼성전자 100주", "삼성전자 100주"),
+    ("고객 박서연 주식: ABC 1,200 주", "ABC 1,200 주"),
+    ("고객 박서연 삼성전자 100주 보유", "삼성전자 100주"),
+    ("고객 박서연 보유 주식은 삼성전자 100주", "삼성전자 100주"),
+])
+def test_stock_holding(text, holding):
+    assert found(text)["ASSET", holding] == C
+
+
+@pytest.mark.parametrize("text", [
+    "주식 삼성전자 100주를 사면",
+    "고객 박서연입니다. 주식 삼성전자 100주",
+    "고객 박서연 주식 투자 12주차",
+    "고객 박서연 주식 삼성전자 100주를 사면",
+])
+def test_general_stock_text(text):
+    assert not any(kind == "ASSET" for kind, _ in found(text))
