@@ -49,6 +49,9 @@ def found(text, country, kind):
     ("uk", "LOAN", "John Carter, credit limit £5,000", ["£5,000"]),
     ("kr", "LOAN", "고객 박서연 DSR 43%, 한도 500만원", ["43%", "500만원"]),
     ("kr", "ASSET", "고객 박서연 전세보증금 3억", ["3억"]),
+    ("kr", "ASSET", "고객 박서연 잔액 1,234,567원", ["1,234,567원"]),
+    ("kr", "ASSET", "고객 박서연 현재 잔액은 약 120만원", ["120만원"]),
+    ("kr", "ASSET", "고객 박서연 포인트 잔액 1,000원", ["1,000원"]),
     ("kr", "DELINQUENCY", "고객 박서연 3개월째 이자를 못 냄", ["3개월째 이자를 못 냄"]),
     # numbers
     ("us", "CARD_SECRET", "John Carter, card 4111 1111 1111 1111 exp 12/27", ["12/27"]),
@@ -66,7 +69,7 @@ def test_found(country, kind, text, values):
 @pytest.mark.parametrize("country, text", [
     ("kr", "생년월일 901345"), ("kr", "90년생 고객 대상 이벤트"), ("kr", "신용점수 1,000점 만점 기준입니다."), ("kr", "신용점수는 300점에서 900점 사이입니다"),
     ("kr", "이 용 안 내"), ("kr", "고객 이 용 안 내"), ("kr", "고객 이 용한 서비스"), ("kr", "카드 한도 500만원 상품입니다"), ("kr", "DSR 40% 규제가 적용됩니다"),
-    ("kr", "전세보증금 3억 이하 주택"), ("kr", "이자를 3개월 미납하면 연체이자가 부과됩니다"), ("kr", "당뇨가 있는 고객도 가입 가능합니다"),
+    ("kr", "전세보증금 3억 이하 주택"), ("kr", "포인트 잔액 1,000원 이상부터 사용"), ("kr", "잔액 1,000원 이상부터 출금 가능"), ("kr", "마일리지 잔액 1,000원부터 사용할 수 있습니다"), ("kr", "최소 잔액 10만원 이상"), ("kr", "이자를 3개월 미납하면 연체이자가 부과됩니다"), ("kr", "당뇨가 있는 고객도 가입 가능합니다"),
     ("us", "A borrower who earns $85,000 a year may qualify."), ("us", "The company makes $85k per year"), ("us", "This account earns $50 in interest"),
     ("uk", "Applicants who earn £45,000 a year may apply"), ("us", "FICO scores range from 300 to 850"), ("us", "The average credit score rose from 700 to 715"),
     ("us", "If your credit score dropped from 742 to 680, call us"), ("us", "Chapter 7 of the manual"), ("us", "Minimum balance $1,500 required"),
@@ -80,6 +83,10 @@ def test_general_text_stays_readable(country, text):
 
 def test_savings_of_a_borrower_are_not_a_debt():
     assert found("Customer John Carter, a borrower with $85,000 in savings", "us", "LOAN") == []
+
+
+def test_a_fee_after_the_word_balance_is_not_a_balance():
+    assert found("고객 박서연 잔액 부족으로 수수료 500원 발생", "kr", "ASSET") == []
 
 
 @pytest.mark.parametrize("text", ["고객 박서연 연봉 5천만원에서 6천만원 사이", "고객 박서연 연봉 5,000만원에서 6,000만원 이하 대상"])
