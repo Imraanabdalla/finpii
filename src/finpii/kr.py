@@ -321,8 +321,34 @@ def _income_change(m: re.Match, c: Context):
     return c.near_identity(), "이전 또는 현재 소득 금액"
 
 
-_HOLDING = r"(?P<v>[가-힣A-Za-z&]{2,12}\s?\d[\d,]{0,9}\s?주)"
+# '주' also means weeks: '투자 12주' and '강의 8주' are not holdings.
+_WEEKS = (r"(?:(?:모의|실전|장기|단기|가치|소액|재활|온라인|주식)?(?:투자|강의|강좌|교육|과정|수업|스터디|기초|초급|중급|고급|입문|심화|실습|공부|학습|연습|훈련|프로그램|코스|챌린지|치료|재활|운동|상담|거래|매매|정지|제한|기간)"
+          r"|최근|지난|향후|이후|앞으로|매주|최소|최대|평균)")
+_COUNT = r"\d[\d,]{0,9}\s?주(?![차간])"
+_HOLDING = rf"(?P<v>(?!{_WEEKS}\s?\d)(?:[가-힣A-Za-z&][가-힣A-Za-z&.-]{{1,14}}|[A-Z]{{3,8}}\s?\d{{2,3}}(?=\s))(?:\s?\([\dA-Z]{{4,6}}\))?\s?{_COUNT})"
+_HOLDING_END = r"(?=[ \t]*(?:$|[\n,.;。/|)(+·]|및\s)|[와과]\s|하고\s|입니다|이며|이고|임(?![가-힣]))"
+_STOCK_LABEL = r"(?<!\w)주식(?:[ \t]?(?:보유|종목|현황|내역))?(?:은|는)?(?:[ \t]*[:：|–-][ \t]*|[ \t]+)"
 _INCOME = r"(?:연\s?소득|월\s?소득|소득\s?(?:금액|총액)?|연봉|월급|급여|월\s?수입|연\s?수입)"
+
+
+def _next_holding(m: re.Match, c: Context):
+    """Second and later items in '주식 삼성전자 100주, 현대차 50주'. The line must be about stocks, because '치료 2주, 재활 4주' is written the same way."""
+    line = c.text[max(0, m.start() - 120):m.start()].rsplit("\n", 1)[-1]
+    if not c.person_in_sentence() or not re.search(r"주식|종목|보유|매수|매도", line):
+        return None
+    return c.near_identity(), "주식 보유 수량"
+
+
+def _field(reason: str) -> Check:
+    """A field on its own line, such as '잔액: 1,234,567원' under '고객명: 박서연'."""
+    check = fact("ko", reason)
+    return lambda m, c: check(m, c) if c.near_identity() else None
+
+
+_BALANCE_GAP = r"(?:\([^()\n]{1,16}\)\s?)?(?:약|총)?\s?"
+# The lookahead plus backreference takes the whole amount, so the condition after it is always seen. '잔액 1,000원 이상부터' is a condition, not a balance.
+_BALANCE = (rf"(?=(?P<v>{MONEY}|\d{{1,3}}(?:,\d{{3}}){{1,4}}(?![\d,]|\s?(?:점|P\b))))(?P=v)"
+            r"(?!\s?(?:부터|(?:이상|이하|미만|초과)\s?(?:부터|이면|이어야|이신|인\s|일\s?(?:때|경우)|시(?![가-힣])|유지|필요|고객)))")
 
 
 def _facts(kind: str, reason: str, *patterns: str) -> list[Rule]:
@@ -425,7 +451,10 @@ RULES: tuple[Rule, ...] = (
     *_named("ASSET", "주식 보유 수량",
             rf"(?<![가-힣A-Za-z\d]){_HOLDING}(?=\s?(?:를\s?|을\s?)?(?:보유|매수|매도|평가))",
             rf"(?:보유\s?주식|보유\s?종목)\s?(?:은|는)?\s?[:：]?\s?{_HOLDING}",
-            rf"(?<!\w)주식(?:[ \t]+|[ \t]*[:：][ \t]*){_HOLDING}(?=[ \t]*(?:$|[\n,.;。]))"),
+            rf"{_STOCK_LABEL}{_HOLDING}{_HOLDING_END}",
+            rf"(?<=[가-힣A-Za-z]\s)(?P<v>주식\s?{_COUNT}){_HOLDING_END}"),
+    Rule("ASSET", re.compile(rf"\d\s?주(?:\s?[,/+·]\s?|[와과]\s|하고\s|\s및\s)(?={_HOLDING}(?:{_HOLDING_END}|\s?(?:를\s?|을\s?)?(?:보유|매수|매도|평가)))"), _next_holding, 38, needs_identity=True),
+    Rule("ASSET", re.compile(rf"(?m)^[ \t]*(?:[-*•|][ \t]*)?(?:보유\s?)?주식[ \t]*[:：|][ \t]*{_HOLDING}{_HOLDING_END}"), _field("주식 보유 수량"), 38, needs_identity=True),
     *_named("DELINQUENCY", "이자·원리금 미납 사실",
             rf"(?<![가-힣\d])(?P<v>{_PERIOD}\s?(?:째|간|동안|이상|넘게)?\s?(?:대출금?|대출\s?이자|이자|원리금|원금|카드\s?대금|카드값|할부금|월세|보험료|상환금?)(?:을|를|이|가|도)?\s?(?:계속\s?)?(?:못\s?(?:내|냄|낸|냈|갚|갚음)|안\s?(?:내|냄|낸|냈)|미납|밀[렸린려림리]))",
             rf"(?<![가-힣\d])(?P<v>(?:대출금?|대출\s?이자|이자|원리금|카드\s?대금|카드값|할부금|월세|보험료)(?:을|를|이|가|도)?\s?(?:{_PERIOD}\s?(?:째|간|동안|이상|넘게)?\s?)(?:못\s?(?:내|냄|낸|냈|갚|갚음)|안\s?(?:내|냄|낸|냈)|미납|밀[렸린려림리]))"),
@@ -447,7 +476,8 @@ RULES: tuple[Rule, ...] = (
     *_facts("ASSET", "재산·금융자산 금액",
             rf"(?:평가\s?(?:금액|액)|예수금|(?:예금|적금|계좌|통장|펀드|주식)\s?(?:잔액|잔고|평가액)|잔고|총\s?자산|순자산|재산\s?(?:총액|가액)?|보유\s?자산){_GAP}(?P<v>{MONEY})"),
     # A bare 잔액 is common in general text, so it needs a person. A tight gap keeps out '잔액 부족으로 수수료 500원'.
-    *_named("ASSET", "잔액 금액", rf"잔액\s?[은는이]?\s?[:：]?\s{{0,3}}(?:약\s?)?(?P<v>{MONEY})"),
+    *_named("ASSET", "잔액 금액", rf"(?<!최소)(?<!최소\s)잔액\s?[은는이]?\s?[:：|]?\s{{0,3}}{_BALANCE_GAP}{_BALANCE}"),
+    Rule("ASSET", re.compile(rf"(?m)^[ \t]*(?:[-*•|][ \t]*)?(?:현재\s?|출금\s?가능\s?)?잔액[ \t]*[:：|][ \t]*{_BALANCE_GAP}{_BALANCE}", re.I), _field("잔액 금액"), 38, needs_identity=True),
     *_facts("DEBT_RELIEF", "채무조정·회생·파산 사실",
             r"(?P<v>(?:개인\s?회생|개인\s?파산|파산|회생|채무\s?조정|신용\s?회복|워크아웃|면책)\s?(?:절차|결정|지원)?\s?(?:신청|개시|인가|이력|진행|선고|결정|폐지|확정|중))"),
     *_facts("TAX_ARREARS", "세금 체납 사실", rf"(?P<v>(?:국세|지방세|세금|건강보험료|국민연금)?\s?체납(?:액|금|이력|사실)?{_GAP}{MONEY})",
